@@ -125,7 +125,7 @@
       "type": "object"
     },
     "PublicPromotionOut": {
-      "description": "Active offer. `price_usd` is the discounted price (null if custom).",
+      "description": "Active offer on the product's cheapest promoted SKU.\n\n`price_usd` is that SKU's discounted price and `regular_price_usd` its price\nbefore the discount (both null for a custom discount).",
       "properties": {
         "discount_type": {
           "anyOf": [
@@ -183,6 +183,22 @@
             }
           ],
           "title": "Price Usd"
+        },
+        "regular_price_usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Regular Price Usd"
         }
       },
       "required": [

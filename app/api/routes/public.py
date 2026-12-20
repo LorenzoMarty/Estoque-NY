@@ -69,6 +69,14 @@ def _promo_price(low: Decimal | None, kind, value: Decimal | None) -> Decimal | 
     return max(price, Decimal(0)).quantize(_CENTS)
 
 
+def _offer_key(
+    offer: tuple[Promotion, Decimal | None, Decimal | None],
+) -> tuple[bool, Decimal, int]:
+    """Sort key: a computable price first, then the lowest, then the newest."""
+    promotion, price, _ = offer
+    return (price is None, price if price is not None else Decimal(0), -promotion.id)
+
+
 @router.get("/v1/branches", response_model=PublicBranchesOut)
 async def public_branches(
     request: Request, session: AsyncSession = Depends(get_session)
@@ -162,27 +170,40 @@ async def public_catalog(
     )
 
     # Offers are read at request time (cached 60 s), so start/end dates take
-    # effect without a deploy.
+    # effect without a deploy. A promotion covers specific SKUs, so its price is
+    # computed per covered SKU; the storefront shows the lowest resulting price
+    # (and that SKU's regular price). Overlapping offers: the cheapest wins, the
+    # newest one breaks ties.
     now = datetime.now(UTC)
-    offers: dict[int, Promotion] = {}
-    for promotion, product_id in await session.execute(
-        select(Promotion, SKU.product_id)
+    offers: dict[int, tuple[Promotion, Decimal | None, Decimal | None]] = {}
+    for promotion, product_id, sku_price in await session.execute(
+        select(Promotion, SKU.product_id, SKU.price)
         .join(PromotionSKU, PromotionSKU.promotion_id == Promotion.id)
         .join(SKU, SKU.id == PromotionSKU.sku_id)
         .where(
             Promotion.status == PromotionStatus.ACTIVE,
             (Promotion.starts_at.is_(None)) | (Promotion.starts_at <= now),
             (Promotion.ends_at.is_(None)) | (Promotion.ends_at > now),
+            SKU.active.is_(True),
+            SKU.archived_at.is_(None),
             SKU.product_id.in_(product_ids),
         )
-        .order_by(Promotion.id)
     ):
-        offers[product_id] = promotion  # newest promotion wins
+        regular = (
+            Decimal(sku_price).quantize(_CENTS)
+            if sku_price is not None and sku_price > 0
+            else None
+        )
+        price = _promo_price(regular, promotion.discount_type, promotion.discount_value)
+        candidate = (promotion, price, regular if price is not None else None)
+        current = offers.get(product_id)
+        if current is None or _offer_key(candidate) < _offer_key(current):
+            offers[product_id] = candidate
 
     sectors: dict[str, list[PublicProductOut]] = {}
     for product, category_name, brand_name in rows:
         low, high = prices.get(product.id, (None, None))
-        offer = offers.get(product.id)
+        offer, offer_price, offer_regular = offers.get(product.id, (None, None, None))
         sectors.setdefault(category_name or FALLBACK_SECTOR, []).append(
             PublicProductOut(
                 id=product.id,
@@ -200,9 +221,8 @@ async def public_catalog(
                     name=offer.name,
                     discount_type=offer.discount_type,
                     discount_value=offer.discount_value,
-                    price_usd=_promo_price(
-                        low, offer.discount_type, offer.discount_value
-                    ),
+                    price_usd=offer_price,
+                    regular_price_usd=offer_regular,
                     ends_at=offer.ends_at,
                 ),
             )
