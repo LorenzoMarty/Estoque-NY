@@ -1,6 +1,22 @@
+from datetime import datetime
 from decimal import Decimal
 
 from app.schemas.base import SchemaBase
+
+
+class PublicPromotionOut(SchemaBase):
+    """Active offer on the product's cheapest promoted SKU.
+
+    `price_usd` is that SKU's discounted price and `regular_price_usd` its price
+    before the discount (both null for a custom discount).
+    """
+
+    name: str
+    discount_type: str | None
+    discount_value: Decimal | None
+    price_usd: Decimal | None
+    ends_at: datetime | None
+    regular_price_usd: Decimal | None = None
 
 
 class PublicProductOut(SchemaBase):
@@ -13,6 +29,7 @@ class PublicProductOut(SchemaBase):
     featured: bool
     image_url: str | None
     in_stock: bool
+    promotion: PublicPromotionOut | None = None
 
 
 class PublicBranchOut(SchemaBase):
