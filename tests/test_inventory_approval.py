@@ -190,3 +190,29 @@ async def test_recount_without_approval_is_not_reported_as_revoked(client):
     entry = logs.json()["items"][0]
     assert entry["before_json"]["approval"] is None
     assert entry["after_json"]["approval_revoked"] is False
+
+
+async def test_blind_count_is_hidden_in_every_response_while_open(client):
+    headers = await register_and_login(client)
+    branch, sku, count = await _count(client, headers, blind=True)
+    base = f"/stock/inventory-counts/{count['id']}"
+
+    patched = await client.patch(
+        f"{base}/lines",
+        json={"lines": [{"sku_id": sku, "counted_qty": 8}]},
+        headers=headers,
+    )
+    detail = await client.get(base, headers=headers)
+    listed = await client.get(
+        f"/stock/inventory-counts?branch_id={branch}", headers=headers
+    )
+    assert listed.status_code == 200, listed.text
+    listed_count = next(c for c in listed.json()["items"] if c["id"] == count["id"])
+    for body in (patched.json(), detail.json(), listed_count):
+        assert body["lines"][0]["counted_qty"] == 8
+        assert body["lines"][0]["system_qty"] is None
+        assert body["lines"][0]["diff_qty"] is None
+
+    await client.post(f"{base}/close", headers=headers)
+    reopened = await client.post(f"{base}/recount", json={}, headers=headers)
+    assert reopened.json()["lines"][0]["system_qty"] is None
