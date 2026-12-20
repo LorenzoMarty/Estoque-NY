@@ -29,16 +29,28 @@ from app.services.audit_service import write_audit_log
 router = APIRouter(prefix="/customers", tags=["customers"])
 
 
-async def _current_consents(session: AsyncSession, customer_id: int) -> dict[str, bool]:
+async def _consents_of(
+    session: AsyncSession, customer_ids: list[int]
+) -> dict[int, dict[str, bool]]:
+    """Current consent per purpose for several customers, in a single query."""
+    current: dict[int, dict[str, bool]] = {cid: {} for cid in customer_ids}
+    if not customer_ids:
+        return current
     rows = await session.scalars(
         select(ConsentRecord)
-        .where(ConsentRecord.customer_id == customer_id)
+        .where(ConsentRecord.customer_id.in_(customer_ids))
         .order_by(ConsentRecord.id)
     )
-    return {r.purpose: r.granted for r in rows}  # later rows overwrite earlier ones
+    for r in rows:  # later rows overwrite earlier ones
+        current[r.customer_id][r.purpose] = r.granted
+    return current
 
 
-async def _out(session: AsyncSession, c: Customer) -> CustomerOut:
+async def _current_consents(session: AsyncSession, customer_id: int) -> dict[str, bool]:
+    return (await _consents_of(session, [customer_id]))[customer_id]
+
+
+def _to_out(c: Customer, consents: dict[str, bool]) -> CustomerOut:
     return CustomerOut(
         id=c.id,
         document=c.document,
@@ -47,8 +59,12 @@ async def _out(session: AsyncSession, c: Customer) -> CustomerOut:
         phone=c.phone,
         created_at=c.created_at,
         anonymized_at=c.anonymized_at,
-        consents=await _current_consents(session, c.id),
+        consents=consents,
     )
+
+
+async def _out(session: AsyncSession, c: Customer) -> CustomerOut:
+    return _to_out(c, await _current_consents(session, c.id))
 
 
 async def _get(session: AsyncSession, customer_id: int) -> Customer:
@@ -132,8 +148,9 @@ async def list_customers(
             stmt.order_by(Customer.id).limit(page_size).offset((page - 1) * page_size)
         )
     ).all()
+    consents = await _consents_of(session, [c.id for c in rows])
     return {
-        "items": [(await _out(session, c)).model_dump(mode="json") for c in rows],
+        "items": [_to_out(c, consents[c.id]).model_dump(mode="json") for c in rows],
         "meta": page_meta(total=int(total), page=page, page_size=page_size),
     }
 

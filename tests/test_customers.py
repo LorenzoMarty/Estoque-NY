@@ -100,3 +100,22 @@ async def test_export_writes_an_audit_entry_without_the_pii(client):
     assert exports[0]["resource_type"] == "customer"
     assert exports[0]["resource_id"] == str(cid)
     assert "12345678909" not in str(exports[0])
+
+
+async def test_list_returns_the_current_consents_of_each_customer(client):
+    headers = await register_and_login(client)
+    first = (await _new(client, headers)).json()["id"]
+    second = (await _new(client, headers, document="999", email=None)).json()["id"]
+    for cid, granted in ((first, True), (first, False), (second, True)):
+        await client.post(
+            f"/customers/{cid}/consents",
+            json={"purpose": "MARKETING_EMAIL", "granted": granted, "source": "store"},
+            headers=headers,
+        )
+
+    items = (await client.get("/customers", headers=headers)).json()["items"]
+
+    assert {c["id"]: c["consents"] for c in items} == {
+        first: {"MARKETING_EMAIL": False},
+        second: {"MARKETING_EMAIL": True},
+    }
