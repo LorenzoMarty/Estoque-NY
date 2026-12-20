@@ -154,3 +154,39 @@ async def test_closer_cannot_approve_even_if_someone_else_counted(client):
 
     assert (await client.post(f"{base}/approve", headers=manager)).status_code == 403
     assert (await client.post(f"{base}/approve", headers=admin)).status_code == 403
+
+
+async def test_recount_after_approval_revokes_it_in_the_audit_trail(client):
+    headers = await register_and_login(client)
+    branch, sku, count = await _count(client, headers)
+    base = await _fill_close(client, headers, count["id"], sku, 8)
+    manager = await _manager(client, headers, branch)
+    approved = (await client.post(f"{base}/approve", headers=manager)).json()
+
+    reopened = await client.post(f"{base}/recount", json={}, headers=headers)
+    assert reopened.status_code == 200
+    assert reopened.json()["approved_by"] is None
+
+    logs = await client.get(
+        "/admin/audit-logs?action=stock.inventory.recount", headers=headers
+    )
+    assert logs.status_code == 200, logs.text
+    entry = logs.json()["items"][0]
+    assert entry["before_json"]["approval"]["approved_by"] == approved["approved_by"]
+    assert entry["after_json"]["approval_revoked"] is True
+    assert entry["after_json"]["approval"] is None
+
+
+async def test_recount_without_approval_is_not_reported_as_revoked(client):
+    headers = await register_and_login(client)
+    _, sku, count = await _count(client, headers)
+    base = await _fill_close(client, headers, count["id"], sku, 8)
+    assert (
+        await client.post(f"{base}/recount", json={}, headers=headers)
+    ).status_code == 200
+    logs = await client.get(
+        "/admin/audit-logs?action=stock.inventory.recount", headers=headers
+    )
+    entry = logs.json()["items"][0]
+    assert entry["before_json"]["approval"] is None
+    assert entry["after_json"]["approval_revoked"] is False

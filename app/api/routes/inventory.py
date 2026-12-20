@@ -387,7 +387,7 @@ async def recount_count(
 ) -> Any:
     await _require_count_access(session, scope, count_id)
     try:
-        count = await recount_inventory_count(
+        count, revoked_approval = await recount_inventory_count(
             session=session, count_id=count_id, sku_ids=payload.sku_ids
         )
         result = await _to_inventory_out(session, count)
@@ -398,8 +398,16 @@ async def recount_count(
             action="stock.inventory.recount",
             resource_type="inventory_count",
             resource_id=count.id,
-            before={"status": InventoryCountStatus.CLOSED.value},
-            after={"status": count.status.value, "sku_ids": payload.sku_ids},
+            before={
+                "status": InventoryCountStatus.CLOSED.value,
+                "approval": revoked_approval,
+            },
+            after={
+                "status": count.status.value,
+                "sku_ids": payload.sku_ids,
+                "approval": None,
+                "approval_revoked": revoked_approval is not None,
+            },
         )
         await session.commit()
     except DomainError as exc:

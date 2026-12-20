@@ -1,6 +1,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -249,8 +250,12 @@ async def approve_inventory_count(
 
 async def recount_inventory_count(
     session: AsyncSession, *, count_id: int, sku_ids: list[int] | None
-) -> InventoryCount:
-    """CLOSED -> OPEN again, clearing the counted qty of the divergent lines."""
+) -> tuple[InventoryCount, dict[str, Any] | None]:
+    """CLOSED -> OPEN again, clearing the counted qty of the divergent lines.
+
+    A recount invalidates any approval already given, so it is revoked here and
+    returned (``None`` when the count was not approved) for the audit trail.
+    """
     async with _transaction_scope(session):
         count = await _locked(session, count_id)
         if count.status != InventoryCountStatus.CLOSED:
@@ -277,14 +282,20 @@ async def recount_inventory_count(
         for line in lines:
             line.counted_qty = None
             line.counted_by = None
+        revoked_approval: dict[str, Any] | None = None
+        if count.approved_at is not None:
+            revoked_approval = {
+                "approved_by": count.approved_by,
+                "approved_at": count.approved_at.isoformat(),
+            }
+            count.approved_by = None
+            count.approved_at = None
         count.status = InventoryCountStatus.OPEN
         count.closed_at = None
         count.closed_by = None
-        count.approved_by = None
-        count.approved_at = None
         await session.flush()
         await session.refresh(count)
-    return count
+    return count, revoked_approval
 
 
 async def _locked(session: AsyncSession, count_id: int) -> InventoryCount:
