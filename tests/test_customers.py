@@ -85,3 +85,18 @@ async def test_list_search_and_update(client):
     assert [c["name"] for c in found.json()["items"]] == ["Maria Silva"]
     assert patched.json()["phone"] == "+5511999"
     assert missing.status_code == 404
+
+
+async def test_export_writes_an_audit_entry_without_the_pii(client):
+    headers = await register_and_login(client)
+    cid = (await _new(client, headers)).json()["id"]
+
+    resp = await client.get(f"/customers/{cid}/export", headers=headers)
+
+    assert resp.status_code == 200
+    logs = (await client.get("/admin/audit-logs?page_size=100", headers=headers)).json()
+    exports = [i for i in logs["items"] if i["action"] == "sales.customer.export"]
+    assert len(exports) == 1
+    assert exports[0]["resource_type"] == "customer"
+    assert exports[0]["resource_id"] == str(cid)
+    assert "12345678909" not in str(exports[0])

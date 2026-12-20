@@ -208,21 +208,33 @@ async def record_consent(
     dependencies=[Depends(require_permission("sales.customer.read"))],
 )
 async def export_customer(
-    customer_id: int, session: AsyncSession = Depends(get_session)
+    customer_id: int,
+    request: Request,
+    user: User | None = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
 ) -> dict:
-    """Everything we hold about the person (LGPD art. 18, access/portability)."""
+    """Everything we hold about the person (LGPD art. 18, access/portability).
+
+    Handing out the full record is a disclosure of personal data, so it is audited
+    (who exported which customer, never the data itself).
+    """
     customer = await _get(session, customer_id)
-    consents = await session.scalars(
-        select(ConsentRecord)
-        .where(ConsentRecord.customer_id == customer.id)
-        .order_by(ConsentRecord.id)
-    )
-    return {
+    consents = (
+        await session.scalars(
+            select(ConsentRecord)
+            .where(ConsentRecord.customer_id == customer.id)
+            .order_by(ConsentRecord.id)
+        )
+    ).all()
+    body = {
         "customer": (await _out(session, customer)).model_dump(mode="json"),
         "consent_history": [
             ConsentOut.model_validate(r).model_dump(mode="json") for r in consents
         ],
     }
+    await _audit(session, request, user, "sales.customer.export", customer.id)
+    await session.commit()
+    return body
 
 
 @router.post(
