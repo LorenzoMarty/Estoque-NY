@@ -18,3 +18,7 @@ class ConflictError(DomainError):
 
 class BusinessRuleError(DomainError):
     pass
+
+
+class ForbiddenError(DomainError):
+    """The caller may not do this, e.g. approve a count they counted themselves."""

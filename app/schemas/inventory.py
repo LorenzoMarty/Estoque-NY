@@ -51,6 +51,7 @@ class InventoryCountOut(SchemaBase):
     blind: bool = False
     approved_by: int | None = None
     approved_at: datetime | None = None
+    closed_by: int | None = None
     lines: list[InventoryCountLineOut] = []
 
 

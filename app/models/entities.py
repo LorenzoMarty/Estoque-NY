@@ -521,6 +521,10 @@ class InventoryCount(Base):
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Who closed the count; with the line counters, barred from approving it.
+    closed_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
 
 
 class InventoryCountLine(Base):
@@ -542,6 +546,9 @@ class InventoryCountLine(Base):
     )
     system_qty: Mapped[int] = mapped_column(Integer, nullable=False)
     counted_qty: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    counted_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     diff_qty: Mapped[int] = mapped_column(
         Integer,
         nullable=False,

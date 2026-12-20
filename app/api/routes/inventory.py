@@ -79,6 +79,7 @@ async def _to_inventory_out(
         blind=count.blind,
         approved_by=count.approved_by,
         approved_at=count.approved_at,
+        closed_by=count.closed_by,
         lines=[_line_out(count, line) for line in lines],
     )
 
@@ -181,7 +182,10 @@ async def patch_count_lines(
 
     try:
         count = await patch_inventory_lines(
-            session=session, count_id=count_id, payload=payload
+            session=session,
+            count_id=count_id,
+            payload=payload,
+            user_id=current_user.id if current_user else None,
         )
         result = await _to_inventory_out(session, count)
         await write_audit_log(
@@ -232,7 +236,11 @@ async def close_count(
         return idempotency.replay_response
 
     try:
-        count = await close_inventory_count(session=session, count_id=count_id)
+        count = await close_inventory_count(
+            session=session,
+            count_id=count_id,
+            user_id=current_user.id if current_user else None,
+        )
         result = await _to_inventory_out(session, count)
         await write_audit_log(
             session,

@@ -5,7 +5,12 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.errors import BusinessRuleError, NotFoundError, ValidationError
+from app.domain.errors import (
+    BusinessRuleError,
+    ForbiddenError,
+    NotFoundError,
+    ValidationError,
+)
 from app.domain.stock_engine import apply_move
 from app.models.entities import (
     SKU,
@@ -84,6 +89,7 @@ async def patch_inventory_lines(
     *,
     count_id: int,
     payload: InventoryCountPatchLinesIn,
+    user_id: int | None = None,
 ) -> InventoryCount:
     async with _transaction_scope(session):
         count = await session.scalar(
@@ -108,6 +114,7 @@ async def patch_inventory_lines(
                     f"sku {line_payload.sku_id} not found in inventory count {count.id}"
                 )
             line.counted_qty = line_payload.counted_qty
+            line.counted_by = user_id
             line.diff_qty = line_payload.counted_qty - line.system_qty
 
         await session.flush()
@@ -120,6 +127,7 @@ async def close_inventory_count(
     session: AsyncSession,
     *,
     count_id: int,
+    user_id: int | None = None,
 ) -> InventoryCount:
     async with _transaction_scope(session):
         count = await session.scalar(
@@ -134,6 +142,7 @@ async def close_inventory_count(
 
         count.status = InventoryCountStatus.CLOSED
         count.closed_at = datetime.now(UTC)
+        count.closed_by = user_id
         count.approved_by = None
         count.approved_at = None
         await session.flush()
@@ -215,6 +224,22 @@ async def approve_inventory_count(
         count = await _locked(session, count_id)
         if count.status != InventoryCountStatus.CLOSED:
             raise BusinessRuleError("only CLOSED inventory counts can be approved")
+        if user_id is not None:
+            counters = set(
+                (
+                    await session.scalars(
+                        select(InventoryCountLine.counted_by).where(
+                            InventoryCountLine.count_id == count.id,
+                            InventoryCountLine.counted_by.is_not(None),
+                        )
+                    )
+                ).all()
+            )
+            if user_id == count.closed_by or user_id in counters:
+                raise ForbiddenError(
+                    "segregation of duties: whoever counted or closed an inventory "
+                    "count cannot approve it"
+                )
         count.approved_by = user_id
         count.approved_at = datetime.now(UTC)
         await session.flush()
@@ -251,8 +276,10 @@ async def recount_inventory_count(
             raise BusinessRuleError("no divergent lines to recount")
         for line in lines:
             line.counted_qty = None
+            line.counted_by = None
         count.status = InventoryCountStatus.OPEN
         count.closed_at = None
+        count.closed_by = None
         count.approved_by = None
         count.approved_at = None
         await session.flush()

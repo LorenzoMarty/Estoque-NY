@@ -1,4 +1,4 @@
-"""add blind/approval fields to inventory_counts
+"""add blind/approval fields to inventory counts and who counted/closed them
 
 Revision ID: e4b8d1f6a3c7
 Revises: a4c7e1b9d3f5
@@ -33,10 +33,34 @@ def upgrade() -> None:
             ["id"],
             ondelete="SET NULL",
         )
+        batch.add_column(sa.Column("closed_by", sa.Integer(), nullable=True))
+        batch.create_foreign_key(
+            "fk_inventory_counts_closed_by_users",
+            "users",
+            ["closed_by"],
+            ["id"],
+            ondelete="SET NULL",
+        )
+    with op.batch_alter_table("inventory_count_lines") as batch:
+        batch.add_column(sa.Column("counted_by", sa.Integer(), nullable=True))
+        batch.create_foreign_key(
+            "fk_inventory_count_lines_counted_by_users",
+            "users",
+            ["counted_by"],
+            ["id"],
+            ondelete="SET NULL",
+        )
 
 
 def downgrade() -> None:
+    with op.batch_alter_table("inventory_count_lines") as batch:
+        batch.drop_constraint(
+            "fk_inventory_count_lines_counted_by_users", type_="foreignkey"
+        )
+        batch.drop_column("counted_by")
     with op.batch_alter_table("inventory_counts") as batch:
+        batch.drop_constraint("fk_inventory_counts_closed_by_users", type_="foreignkey")
+        batch.drop_column("closed_by")
         batch.drop_constraint(
             "fk_inventory_counts_approved_by_users", type_="foreignkey"
         )

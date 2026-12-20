@@ -7,8 +7,22 @@ from tests.helpers import (
     receipt,
     register_and_login,
 )
+from tests.test_branch_scope import _register, _user_id
 
 pytestmark = pytest.mark.asyncio
+
+
+async def _manager(client, admin, branch, email="mia@example.com"):
+    """A second user, manager of ``branch``: someone other than the counter."""
+    headers = await _register(client, email, "Mia Manager")
+    user_id = await _user_id(client, admin, email)
+    assigned = await client.put(
+        f"/auth/users/{user_id}/branches",
+        json={"branch_ids": [branch], "roles": {branch: "manager"}},
+        headers=admin,
+    )
+    assert assigned.status_code == 200, assigned.text
+    return headers
 
 
 async def _count(client, headers, blind=False):
@@ -60,7 +74,8 @@ async def test_divergent_count_cannot_post_without_approval(client):
     assert blocked.status_code == 422
     assert await on_hand(client, headers, branch, sku) == 10
 
-    approved = await client.post(f"{base}/approve", headers=headers)
+    manager = await _manager(client, headers, branch)
+    approved = await client.post(f"{base}/approve", headers=manager)
     assert approved.status_code == 200 and approved.json()["approved_at"]
     assert (await client.post(f"{base}/post", headers=headers)).status_code == 200
     assert await on_hand(client, headers, branch, sku) == 8
@@ -77,7 +92,8 @@ async def test_recount_reopens_divergent_lines_and_drops_approval(client):
     headers = await register_and_login(client)
     branch, sku, count = await _count(client, headers)
     base = await _fill_close(client, headers, count["id"], sku, 8)
-    await client.post(f"{base}/approve", headers=headers)
+    manager = await _manager(client, headers, branch)
+    assert (await client.post(f"{base}/approve", headers=manager)).status_code == 200
 
     reopened = await client.post(f"{base}/recount", json={}, headers=headers)
     assert reopened.status_code == 200
@@ -105,3 +121,36 @@ async def test_approve_needs_a_closed_count(client):
         f"/stock/inventory-counts/{count['id']}/approve", headers=headers
     )
     assert r.status_code == 422
+
+
+async def test_counter_cannot_approve_their_own_count(client):
+    headers = await register_and_login(client)
+    branch, sku, count = await _count(client, headers)
+    base = await _fill_close(client, headers, count["id"], sku, 8)
+
+    refused = await client.post(f"{base}/approve", headers=headers)
+    assert refused.status_code == 403
+    assert "segregation of duties" in refused.json()["error"]["message"]
+    after = (await client.get(base, headers=headers)).json()
+    assert after["approved_at"] is None and after["approved_by"] is None
+
+    manager = await _manager(client, headers, branch)
+    assert (await client.post(f"{base}/approve", headers=manager)).status_code == 200
+
+
+async def test_closer_cannot_approve_even_if_someone_else_counted(client):
+    admin = await register_and_login(client)
+    branch, sku, count = await _count(client, admin)
+    base = f"/stock/inventory-counts/{count['id']}"
+    r = await client.patch(
+        f"{base}/lines",
+        json={"lines": [{"sku_id": sku, "counted_qty": 8}]},
+        headers=admin,
+    )
+    assert r.status_code == 200
+    manager = await _manager(client, admin, branch)
+    closed = await client.post(f"{base}/close", headers=manager)
+    assert closed.status_code == 200 and closed.json()["closed_by"] is not None
+
+    assert (await client.post(f"{base}/approve", headers=manager)).status_code == 403
+    assert (await client.post(f"{base}/approve", headers=admin)).status_code == 403
