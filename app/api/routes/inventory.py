@@ -354,7 +354,11 @@ async def approve_count(
         )
         await session.commit()
     except DomainError as exc:
+        await session.rollback()
         raise domain_error_to_http(exc) from exc
+    except Exception:
+        await session.rollback()
+        raise
     return result
 
 
@@ -391,7 +395,11 @@ async def recount_count(
         )
         await session.commit()
     except DomainError as exc:
+        await session.rollback()
         raise domain_error_to_http(exc) from exc
+    except Exception:
+        await session.rollback()
+        raise
     return result
 
 
